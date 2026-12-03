@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.1](https://github.com/marlon-bento/v-keycloak-store/compare/v2.2.0...v2.2.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* correções de bugs, principalmente no onlogin ([4037aff](https://github.com/marlon-bento/v-keycloak-store/commit/4037aff9842cd905d2acd29bd5ffd52583269018))
+
 # [2.2.0](https://github.com/marlon-bento/v-keycloak-store/compare/v2.1.1...v2.2.0) (2026-11-12)
 
 
