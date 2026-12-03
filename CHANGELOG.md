@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.2](https://github.com/marlon-bento/v-keycloak-store/compare/v2.2.1...v2.2.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* concertando uns bugs e melhorando a função de mandar pra alguma rota quando loga ([7558c23](https://github.com/marlon-bento/v-keycloak-store/commit/7558c2304930edeb09fbee29376ecf3918306983))
+
 ## [2.2.1](https://github.com/marlon-bento/v-keycloak-store/compare/v2.2.0...v2.2.1) (2026-12-03)
 
 
