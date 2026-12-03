@@ -75,6 +75,15 @@ export const KeycloakPlugin: Plugin<[KeycloakPluginOptions]> = {
       }
     };
 
+    // Sincroniza a store e dispara onLogin apenas na transicao de deslogado para logado
+    const syncAndNotifyLogin = () => {
+      const estavaAutenticado = keycloakStore.isAuthenticated;
+      keycloakStore.getDataKeycloak();
+      if (!estavaAutenticado && keycloakStore.isAuthenticated) {
+        onLogin?.();
+      }
+    };
+
     // Redireciona para logoutRoute (se definida) ou aciona login caso a sessao caia em uma rota protegida
     const handleSessionLostOnProtectedRoute = () => {
       if (logoutRoute) {
@@ -96,7 +105,7 @@ export const KeycloakPlugin: Plugin<[KeycloakPluginOptions]> = {
     };
 
     keycloak.onUserLoaded = () => {
-      keycloakStore.getDataKeycloak();
+      syncAndNotifyLogin();
     };
 
     // Sincroniza ou encerra a sessao quando o token e verificado no servidor
@@ -163,10 +172,10 @@ export const KeycloakPlugin: Plugin<[KeycloakPluginOptions]> = {
     const initPromise = keycloak.init({
       ...optionsKeycloak
     }).then((authenticated) => {
-      keycloakStore.getDataKeycloak();
-
       if (authenticated) {
-        onLogin?.();
+        syncAndNotifyLogin();
+      } else {
+        keycloakStore.getDataKeycloak();
       }
 
       onReady?.();

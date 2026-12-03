@@ -4,7 +4,7 @@
 // e executa auto-recuperacao automatica na rota de erro 403.
 // ========
 
-import type { RouteLocationNormalized, RouteLocationRaw } from 'vue-router';
+import type { RouteLocationMatched, RouteLocationNormalized, RouteLocationRaw } from 'vue-router';
 import { useKeycloakStore } from './store';
 import type { AuthGuardOptions } from './types';
 import {
@@ -17,6 +17,21 @@ import {
 // Converte um valor unico ou lista de permissoes da meta da rota em um array tipado
 function normalizarListaPermissoes(valor: string | readonly string[]): readonly string[] {
   return typeof valor === 'string' ? [valor] : valor;
+}
+
+// Verifica se um campo de permissao (roles ou groups) possui ao menos um item valido
+function possuiItensPermissao(valor?: string | readonly string[]): boolean {
+  if (!valor) return false;
+  return typeof valor === 'string' ? valor.trim().length > 0 : valor.length > 0;
+}
+
+// Verifica se um registro de rota exige autenticacao (explicita ou via roles/groups)
+function registroExigeAutenticacao(record: RouteLocationMatched): boolean {
+  return Boolean(
+    record.meta?.requiresAuth ||
+    possuiItensPermissao(record.meta?.roles) ||
+    possuiItensPermissao(record.meta?.groups)
+  );
 }
 
 // Verifica se a rota de destino corresponde a rota configurada para erro 403
@@ -73,13 +88,14 @@ export function createAuthGuard(options: AuthGuardOptions = {}) {
 
   async function evaluateAuthorization(targetRoute: RouteLocationNormalized) {
     const store = resolveStore();
+    const isSuperuser = Boolean(store?.is_superuser);
     const userRoles: string[] = store?.roles || [];
     const userGroups: string[] = store?.groups || [];
 
     for (const record of targetRoute.matched) {
-      if (record.meta?.roles) {
+      if (!isSuperuser && possuiItensPermissao(record.meta?.roles)) {
         const mode = record.meta.rolesMode || defaultRolesMode;
-        const requiredRoles = normalizarListaPermissoes(record.meta.roles);
+        const requiredRoles = normalizarListaPermissoes(record.meta.roles!);
         const isAuthorized = mode === 'all'
           ? checkAllRoles(userRoles, requiredRoles)
           : checkAnyRole(userRoles, requiredRoles);
@@ -87,9 +103,9 @@ export function createAuthGuard(options: AuthGuardOptions = {}) {
         if (!isAuthorized) return false;
       }
 
-      if (record.meta?.groups) {
+      if (!isSuperuser && possuiItensPermissao(record.meta?.groups)) {
         const mode = record.meta.groupsMode || defaultGroupsMode;
-        const requiredGroups = normalizarListaPermissoes(record.meta.groups);
+        const requiredGroups = normalizarListaPermissoes(record.meta.groups!);
         const isAuthorized = mode === 'all'
           ? checkAllGroups(userGroups, requiredGroups)
           : checkAnyGroup(userGroups, requiredGroups);
@@ -114,9 +130,7 @@ export function createAuthGuard(options: AuthGuardOptions = {}) {
       return false;
     }
 
-    const hasAuthProtection = to.matched.some(
-      (record) => record.meta?.requiresAuth || record.meta?.roles || record.meta?.groups
-    );
+    const hasAuthProtection = to.matched.some(registroExigeAutenticacao);
 
     if (hasAuthProtection && initPromise) {
       await initPromise;
@@ -138,11 +152,22 @@ export function createAuthGuard(options: AuthGuardOptions = {}) {
             }
             const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
             const redirectUri = origin ? `${origin}${to.fullPath}` : to.fullPath;
+
             await keycloak.login({ redirectUri });
-            store?.getDataKeycloak?.();
-            onLogin?.();
+
             if (!keycloak.authenticated) {
               return false;
+            }
+
+            const estavaAutenticado = Boolean(store?.token);
+            store?.getDataKeycloak?.();
+            
+
+            if (!store?.token) {
+              return false;
+            }
+            if (!estavaAutenticado) {
+              onLogin?.();
             }
           } catch (error) {
             store?.registrarLogDeslogamento?.(`Erro ao redirecionar para login: ${error}`);
@@ -158,10 +183,14 @@ export function createAuthGuard(options: AuthGuardOptions = {}) {
     if (forbiddenRoute && isForbiddenRoute(to, forbiddenRoute) && to.query?.redirect && router) {
       const targetPath = String(to.query.redirect);
       const targetRoute = router.resolve(targetPath) as unknown as RouteLocationNormalized;
-      const isTargetAuthorized = await evaluateAuthorization(targetRoute);
+      const targetNeedsAuth = targetRoute.matched.some(registroExigeAutenticacao);
+      const isAuthenticated = Boolean(store?.token && keycloak?.authenticated);
 
-      if (isTargetAuthorized === true) {
-        return { path: targetPath };
+      if (!targetNeedsAuth || isAuthenticated) {
+        const isTargetAuthorized = await evaluateAuthorization(targetRoute);
+        if (isTargetAuthorized === true) {
+          return { path: targetPath };
+        }
       }
     }
 
