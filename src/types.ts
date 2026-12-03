@@ -146,7 +146,14 @@ export interface AuthGuardOptions {
   ) => CustomRuleResult | Promise<CustomRuleResult>;
   debug?: boolean;
 }
+export interface LoginRouteContext {
+  store: ReturnType<typeof useKeycloakStore>;
+  to: RouteLocationNormalized;
+}
 
+export type LoginRouteResolver = (
+  context: LoginRouteContext
+) => RouteLocationRaw | null | undefined | void | Promise<RouteLocationRaw | null | undefined | void>;
 export interface KeycloakPluginOptions {
   keycloak: KeycloakAdapter;
   router: Router;
@@ -158,7 +165,7 @@ export interface KeycloakPluginOptions {
   refreshTimeout?: number;
   deactivateTimeout?: boolean;
   debug?: boolean;
-  loginRoute?: RouteLocationRaw;
+  loginRoute?: RouteLocationRaw | LoginRouteResolver;
   forbiddenRoute?: RouteLocationRaw;
   logoutRoute?: RouteLocationRaw;
   onForbidden?: (to: RouteLocationNormalized) => void;

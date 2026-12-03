@@ -119,6 +119,22 @@ app.use(KeycloakPlugin, {
   debug: false // Mude para true durante o desenvolvimento para ver logs detalhados no console
 });
 ```
+#### Redirecionamento Dinâmico Pós-Login (`loginRoute` como função)
+Se precisar decidir para onde enviar o usuário com base no grupo, papel ou API logo após ele autenticar (tanto via **Redirect** quanto via **Popup**), passe uma função síncrona ou assíncrona em `loginRoute`. Ela recebe `{ store, to }` e só roda no momento em que o login acontece (não dispara ao dar F5):
+
+```typescript
+app.use(KeycloakPlugin, {
+  keycloak,
+  router,
+  loginRoute: ({ store, to }) => { // também suporta async caso precise consultar uma API
+    if (store.hasGroup('TI')) return { name: 'painel-ti' };
+    if (store.hasRole('COORDENADOR')) return { name: 'coordenacao' };
+
+    // Retornar null ou undefined mantém a navegação seguindo para a rota original (to)
+    return null;
+  }
+});
+```
 
 ---
 
@@ -572,7 +588,7 @@ Opções aceitas no `app.use(KeycloakPlugin, options)`:
 | `keycloak` | `KeycloakAdapter` | **Obrigatório** | Instância criada por `createKeycloak()`. |
 | `router` | `Router` | **Obrigatório** | Instância do Vue Router. |
 | `optionsKeycloak` | `KeycloakInitOptions` | `{}` | Opções de inicialização (`onLoad: 'login-required' \| 'check-sso'`). |
-| `loginRoute` | `RouteLocationRaw` | URL atual (`origin + pathname`) | Rota do Vue Router para onde enviar após logar (ex: `{ name: 'admin' }` ou `{ path: '/painel' }`). |
+| `loginRoute` | `RouteLocationRaw \| LoginRouteResolver` | URL atual (`origin + pathname`) | Rota fixa do Vue Router (ex: `{ name: 'admin' }`) ou função `(({ store, to }) => ...)` para redirecionar dinamicamente após o login (suporta `async`; retornar `null`/`undefined` mantém a rota original). |
 | `forbiddenRoute` | `RouteLocationRaw` | `undefined` | Rota para redirecionar quando faltar permissão (ex: `{ name: 'error-403' }`). |
 | `logoutRoute` | `RouteLocationRaw` | `undefined` | Rota para enviar o usuário após deslogar ou perder a sessão (ex: `{ name: 'validar' }`). |
 | `rolesMode` | `'any' \| 'all'` | `'any'` | Modo padrão para checagem de `roles` nas rotas. |

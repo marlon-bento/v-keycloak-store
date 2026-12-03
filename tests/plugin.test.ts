@@ -277,3 +277,121 @@ test('nao duplica onLogin quando guard aciona login em popup com onUserLoaded co
   assert.equal(result, true);
   assert.equal(onLoginCount, 1);
 });
+
+test('loginRoute como funcao redireciona dinamicamente apos login via popup em rota publica', async () => {
+  setActivePinia(createPinia());
+  const app = createMockApp();
+  const { router, pushedRoutes } = createMockRouter();
+  const keycloak = createMockKeycloakAdapter(false);
+
+  keycloak.loginPopup = async () => {
+    keycloak.authenticated = true;
+    keycloak.token = 'token-ti';
+    keycloak.tokenParsed = { sub: 'user-1', groups: ['/ti'] };
+    keycloak.onUserLoaded?.({} as any);
+    return {} as any;
+  };
+
+  let readyResolve!: () => void;
+  const readyPromise = new Promise<void>((resolve) => {
+    readyResolve = resolve;
+  });
+
+  KeycloakPlugin.install!(app, {
+    keycloak,
+    router,
+    deactivateTimeout: true,
+    optionsKeycloak: { onLoad: 'check-sso' },
+    loginRoute: ({ store }) => {
+      if (store.hasGroup('TI')) return { name: 'painel-ti' };
+      return { name: 'home' };
+    },
+    onReady: () => readyResolve()
+  });
+
+  await readyPromise;
+  await useKeycloakStore().loginPopupAction();
+  await new Promise((r) => setTimeout(r, 0));
+
+  assert.deepEqual(pushedRoutes, [{ name: 'painel-ti' }]);
+});
+
+test('loginRoute como funcao redireciona no guard quando usuario loga via popup em rota protegida', async () => {
+  setActivePinia(createPinia());
+  const app = createMockApp();
+  const { router, getGuard, pushedRoutes } = createMockRouter();
+  const keycloak = createMockKeycloakAdapter(false);
+
+  keycloak.login = async () => {
+    keycloak.authenticated = true;
+    keycloak.token = 'token-coord';
+    keycloak.tokenParsed = { sub: 'user-1', realm_access: { roles: ['COORDENADOR'] } };
+    keycloak.onUserLoaded?.({} as any);
+  };
+
+  let readyResolve!: () => void;
+  const readyPromise = new Promise<void>((resolve) => {
+    readyResolve = resolve;
+  });
+
+  KeycloakPlugin.install!(app, {
+    keycloak,
+    router,
+    deactivateTimeout: true,
+    optionsKeycloak: { onLoad: 'check-sso' },
+    loginRoute: ({ store }) => {
+      if (store.hasRole('COORDENADOR')) return { name: 'coordenacao' };
+      return null;
+    },
+    onReady: () => readyResolve()
+  });
+
+  await readyPromise;
+
+  const guard = getGuard()!;
+  const result = await guard({
+    path: '/restrita',
+    fullPath: '/restrita',
+    matched: [{ meta: { requiresAuth: true } }]
+  } as unknown as RouteLocationNormalized);
+
+  assert.deepEqual(result, { name: 'coordenacao' });
+  assert.deepEqual(pushedRoutes, []);
+});
+
+test('loginRoute como funcao NAO redireciona no init quando usuario ja estava logado (F5)', async () => {
+  setActivePinia(createPinia());
+  const app = createMockApp();
+  const { router, getGuard, pushedRoutes } = createMockRouter();
+  const keycloak = createMockKeycloakAdapter(true);
+
+  let loginRouteChamado = false;
+  let readyResolve!: () => void;
+  const readyPromise = new Promise<void>((resolve) => {
+    readyResolve = resolve;
+  });
+
+  KeycloakPlugin.install!(app, {
+    keycloak,
+    router,
+    deactivateTimeout: true,
+    loginRoute: () => {
+      loginRouteChamado = true;
+      return { name: 'painel-ti' };
+    },
+    onReady: () => readyResolve()
+  });
+
+  await readyPromise;
+
+  const guard = getGuard()!;
+  const result = await guard({
+    path: '/pagina-atual',
+    fullPath: '/pagina-atual',
+    matched: [{ meta: { requiresAuth: true } }]
+  } as unknown as RouteLocationNormalized);
+
+  assert.equal(loginRouteChamado, false);
+  assert.equal(result, true);
+  assert.deepEqual(pushedRoutes, []);
+});

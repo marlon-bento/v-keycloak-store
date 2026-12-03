@@ -49,11 +49,12 @@ export const KeycloakPlugin: Plugin<[KeycloakPluginOptions]> = {
       console.info('[v-keycloak-store] Modo debug ativado.');
     }
 
-    // Resolve o objeto loginRoute do Vue Router para a URL completa de retorno pos-login
-    if (loginRoute && typeof window !== 'undefined') {
+    // Resolve o objeto loginRoute do Vue Router para a URL completa de retorno pos-login (modo estatico)
+    if (loginRoute && typeof loginRoute !== 'function' && typeof window !== 'undefined') {
       const rotaLoginResolvida = router.resolve(loginRoute);
       keycloak._defaultLoginRedirectUri = new URL(rotaLoginResolvida.href, window.location.origin).href;
     }
+    
 
     // Resolve o objeto logoutRoute do Vue Router para a URL completa exigida no pos-logout
     if (logoutRoute && typeof window !== 'undefined') {
@@ -75,12 +76,50 @@ export const KeycloakPlugin: Plugin<[KeycloakPluginOptions]> = {
       }
     };
 
+    const loginRouteFn = typeof loginRoute === 'function' ? loginRoute : null;
+
+    // Detecta antes do init() se a URL atual e retorno de callback OAuth2 (evita rodar no F5)
+    const veioDeCallbackOAuth = typeof window !== 'undefined' && (() => {
+      const searchParams = new URLSearchParams(window.location.search);
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      return (
+        (searchParams.has('code') && searchParams.has('state')) ||
+        (hashParams.has('code') && hashParams.has('state'))
+      );
+    })();
+
+    let guardEmExecucao = false;
+    let loginDinamicoPendente = Boolean(loginRouteFn && veioDeCallbackOAuth);
+
+    const executarLoginRouteDinamico = async () => {
+      if (!loginRouteFn || !keycloakStore.isAuthenticated) return;
+      if (typeof router.isReady === 'function') {
+        await router.isReady();
+      }
+      if (!keycloakStore.isAuthenticated) return;
+      const destino = await loginRouteFn({
+        store: keycloakStore,
+        to: router.currentRoute.value
+      });
+      if (destino) {
+        await router.push(destino);
+      }
+    };
+
     // Sincroniza a store e dispara onLogin apenas na transicao de deslogado para logado
-    const syncAndNotifyLogin = () => {
+    const syncAndNotifyLogin = (acionarLoginRoute = false) => {
       const estavaAutenticado = keycloakStore.isAuthenticated;
       keycloakStore.getDataKeycloak();
       if (!estavaAutenticado && keycloakStore.isAuthenticated) {
         onLogin?.();
+
+        if (acionarLoginRoute && loginRouteFn) {
+          if (guardEmExecucao) {
+            loginDinamicoPendente = true;
+          } else {
+            void executarLoginRouteDinamico();
+          }
+        }
       }
     };
 
@@ -175,11 +214,25 @@ export const KeycloakPlugin: Plugin<[KeycloakPluginOptions]> = {
       if (authenticated) {
         syncAndNotifyLogin();
       } else {
+        loginDinamicoPendente = false;
         keycloakStore.getDataKeycloak();
       }
-
+      // A partir daqui, qualquer novo login (ex: popup) tambem aciona loginRoute dinamico
+      keycloak.onUserLoaded = () => {
+        syncAndNotifyLogin(true);
+      };
       onReady?.();
-
+      // Fallback caso o router ja tenha finalizado a navegacao inicial antes do init terminar
+      if (authenticated && loginDinamicoPendente && !guardEmExecucao) {
+        void (async () => {
+          if (typeof router.isReady === 'function') {
+            await router.isReady();
+          }
+          if (!loginDinamicoPendente || !keycloakStore.isAuthenticated) return;
+          loginDinamicoPendente = false;
+          await executarLoginRouteDinamico();
+        })();
+      }
       keycloak.onAuthLogout = () => {
         stopTokenRefresh();
         keycloakStore.registrarLogDeslogamento('Sessão encerrada (onAuthLogout / outra aba ou SSO).');
@@ -207,6 +260,10 @@ export const KeycloakPlugin: Plugin<[KeycloakPluginOptions]> = {
         setupVisibilitySessionCheck();
       }
     }).catch((error: any) => {
+      loginDinamicoPendente = false;
+      keycloak.onUserLoaded = () => {
+        syncAndNotifyLogin(true);
+      };
       keycloakStore.registrarLogDeslogamento(`Erro no init da autenticação: ${error?.message || error}`, false);
       if (onError) {
         onError(error);
@@ -230,6 +287,34 @@ export const KeycloakPlugin: Plugin<[KeycloakPluginOptions]> = {
       debug
     });
 
-    router.beforeEach(authGuard);
+    router.beforeEach(async (to) => {
+      if (loginDinamicoPendente) {
+        await initPromise;
+        if (loginDinamicoPendente && loginRouteFn && keycloakStore.isAuthenticated) {
+          loginDinamicoPendente = false;
+          const destino = await loginRouteFn({ store: keycloakStore, to });
+          if (destino) {
+            return destino;
+          }
+        }
+      }
+
+      guardEmExecucao = true;
+      try {
+        const resultado = await authGuard(to);
+
+        if (loginDinamicoPendente && loginRouteFn && keycloakStore.isAuthenticated) {
+          loginDinamicoPendente = false;
+          const destino = await loginRouteFn({ store: keycloakStore, to });
+          if (destino) {
+            return destino;
+          }
+        }
+
+        return resultado;
+      } finally {
+        guardEmExecucao = false;
+      }
+    });
   }
 };
